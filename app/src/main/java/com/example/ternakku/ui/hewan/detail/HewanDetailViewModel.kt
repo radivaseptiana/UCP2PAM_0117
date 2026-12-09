@@ -1,126 +1,95 @@
 package com.example.ternakku.ui.hewan.detail
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ternakku.data.remote.dto.HewanDto
+import com.example.ternakku.data.repository.ApiException
 import com.example.ternakku.data.repository.HewanRepository
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-@Composable
-fun HewanDetailScreen(
-    id: Int,
-    repository: HewanRepository,
-    onBack: () -> Unit,
-    onEdit: (Int) -> Unit,
-    onDeleted: () -> Unit
-) {
-    val factory = remember(repository, id) {
-        HewanDetailViewModel.factory(repository, id)
+data class HewanDetailUiState(
+    val hewan: HewanDto? = null,
+    val isLoading: Boolean = false,
+    val isDeleting: Boolean = false,
+    val deleteSucceeded: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class HewanDetailViewModel(
+    private val repository: HewanRepository,
+    private val id: Int
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HewanDetailUiState())
+    val uiState = _uiState.asStateFlow()
+
+    init {
+        load()
     }
-    val detailViewModel: HewanDetailViewModel = viewModel(factory = factory)
-    val state by detailViewModel.uiState.collectAsStateWithLifecycle()
-    val hewan = state.hewan
 
-    var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    fun load() {
+        val state = _uiState.value
+        if (state.isLoading || state.isDeleting || state.deleteSucceeded) return
 
-    LaunchedEffect(state.deleteSucceeded) {
-        if (state.deleteSucceeded) {
-            onDeleted()
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+        launchRequest("Gagal memuat detail hewan.") {
+            val hewan = repository.getById(id)
+            _uiState.update { it.copy(hewan = hewan, isLoading = false) }
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        TextButton(onClick = onBack, enabled = !state.isDeleting) {
-            Text("Kembali")
-        }
+    fun delete() {
+        val state = _uiState.value
+        if (state.hewan == null || state.isLoading || state.isDeleting ||
+            state.deleteSucceeded
+        ) return
 
-        Text("Detail hewan", style = MaterialTheme.typography.headlineSmall)
+        _uiState.update { it.copy(isDeleting = true, errorMessage = null) }
 
-        if (state.isLoading || state.isDeleting) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        state.errorMessage?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-
-        if (hewan != null) {
-            Text(hewan.nama, style = MaterialTheme.typography.titleLarge)
-            Text("Jenis · ${hewan.jenis}")
-            Text("Harga · Rp${hewan.harga}")
-            Text("Tanggal lahir · ${hewan.tanggalLahir ?: "Belum diisi"}")
-            Text("Status · ${hewan.status ?: "Belum diisi"}")
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onEdit(hewan.id) },
-                    enabled = !state.isDeleting
-                ) {
-                    Text("Edit")
-                }
-
-                OutlinedButton(
-                    onClick = { showDeleteDialog = true },
-                    enabled = !state.isDeleting
-                ) {
-                    Text("Hapus")
-                }
-            }
-        } else if (!state.isLoading && state.errorMessage != null) {
-            TextButton(onClick = detailViewModel::load) {
-                Text("Coba lagi")
+        launchRequest("Gagal menghapus hewan.") {
+            repository.delete(id)
+            _uiState.update {
+                it.copy(hewan = null, isDeleting = false, deleteSucceeded = true)
             }
         }
     }
 
-    if (showDeleteDialog && hewan != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Hapus hewan?") },
-            text = { Text("${hewan.nama} akan dihapus dari daftar.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        detailViewModel.delete()
-                    }
-                ) {
-                    Text("Hapus")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Batal")
-                }
+    private fun launchRequest(fallbackMessage: String, request: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                request()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: ApiException) {
+                showError(error.message ?: fallbackMessage)
+            } catch (_: IOException) {
+                showError("Tidak bisa terhubung ke server.")
+            } catch (_: Exception) {
+                showError(fallbackMessage)
             }
-        )
+        }
+    }
+
+    private fun showError(message: String) {
+        _uiState.update {
+            it.copy(isLoading = false, isDeleting = false, errorMessage = message)
+        }
+    }
+
+    companion object {
+        fun factory(repository: HewanRepository, id: Int): ViewModelProvider.Factory {
+            return viewModelFactory {
+                initializer { HewanDetailViewModel(repository, id) }
+            }
+        }
     }
 }
