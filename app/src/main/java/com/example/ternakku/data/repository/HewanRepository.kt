@@ -14,3 +14,28 @@ class HewanRepository(private val hewanApi: HewanApi) {
             .data
     }
 
+    suspend fun getById(id: Int): HewanDto {
+        return hewanApi.getById(id)
+            .requireHewanBody("Gagal memuat detail hewan.")
+            .data
+    }
+
+    suspend fun create(request: HewanRequest): HewanDto {
+        return hewanApi.create(request)
+            .requireHewanBody("Gagal menambahkan hewan.")
+            .data
+    }
+
+    suspend fun update(id: Int, request: HewanRequest): HewanDto {
+        return hewanApi.update(id, request)
+            .requireHewanBody("Gagal mengubah data hewan.")
+            .data
+    }
+
+    suspend fun delete(id: Int): String {
+        return hewanApi.delete(id)
+            .requireHewanBody("Gagal menghapus hewan.")
+            .message
+    }
+
+   
