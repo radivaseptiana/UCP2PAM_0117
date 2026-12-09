@@ -1,137 +1,177 @@
 package com.example.ternakku.ui.hewan.form
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ternakku.data.remote.dto.HewanRequest
+import com.example.ternakku.data.repository.ApiException
 import com.example.ternakku.data.repository.HewanRepository
+import java.io.IOException
+import java.text.ParseException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-@Composable
-fun HewanFormScreen(
-    id: Int?,
-    repository: HewanRepository,
-    onBack: () -> Unit,
-    onSaved: () -> Unit
-) {
-    val factory = remember(repository, id) {
-        HewanFormViewModel.factory(repository, id)
+private val datePattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+data class HewanFormUiState(
+    val nama: String = "",
+    val jenis: String = "",
+    val harga: String = "",
+    val tanggalLahir: String = "",
+    val status: String = "tersedia",
+    val isReady: Boolean = false,
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
+    val saveSucceeded: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class HewanFormViewModel(
+    private val repository: HewanRepository,
+    private val id: Int?
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HewanFormUiState(isReady = id == null))
+    val uiState = _uiState.asStateFlow()
+
+    init {
+        if (id != null) load()
     }
-    val formViewModel: HewanFormViewModel = viewModel(factory = factory)
-    val state by formViewModel.uiState.collectAsStateWithLifecycle()
-    val canEdit = state.isReady && !state.isSaving && !state.saveSucceeded
 
-    LaunchedEffect(state.saveSucceeded) {
-        if (state.saveSucceeded) onSaved()
+    fun load() {
+        val hewanId = id ?: return
+        val state = _uiState.value
+        if (state.isLoading || state.isSaving || state.isReady) return
+
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+        launchRequest("Gagal memuat data hewan.") {
+            val hewan = repository.getById(hewanId)
+            _uiState.update {
+                it.copy(
+                    nama = hewan.nama,
+                    jenis = hewan.jenis,
+                    harga = hewan.harga.toString(),
+                    tanggalLahir = hewan.tanggalLahir.orEmpty(),
+                    status = hewan.status ?: "tersedia",
+                    isReady = true,
+                    isLoading = false
+                )
+            }
+        }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        TextButton(onClick = onBack, enabled = !state.isSaving) {
-            Text("Kembali")
+    fun setNama(value: String) {
+        _uiState.update { it.copy(nama = value, errorMessage = null) }
+    }
+
+    fun setJenis(value: String) {
+        _uiState.update { it.copy(jenis = value, errorMessage = null) }
+    }
+
+    fun setHarga(value: String) {
+        _uiState.update { it.copy(harga = value, errorMessage = null) }
+    }
+
+    fun setTanggalLahir(value: String) {
+        _uiState.update { it.copy(tanggalLahir = value, errorMessage = null) }
+    }
+
+    fun setStatus(value: String) {
+        _uiState.update { it.copy(status = value, errorMessage = null) }
+    }
+
+    fun save() {
+        val state = _uiState.value
+        if (!state.isReady || state.isSaving || state.saveSucceeded) return
+
+        val nama = state.nama.trim()
+        val jenis = state.jenis.trim()
+        if (nama.isEmpty() || jenis.isEmpty()) {
+            showError("Nama dan jenis hewan wajib diisi.")
+            return
         }
 
-        Text(
-            text = if (id == null) "Tambah hewan" else "Edit hewan",
-            style = MaterialTheme.typography.headlineSmall
+        val harga = state.harga.trim().toIntOrNull()
+        if (harga == null || harga <= 0) {
+            showError("Harga harus berupa bilangan bulat lebih dari 0.")
+            return
+        }
+
+        val tanggalLahir = state.tanggalLahir.trim().takeIf { it.isNotEmpty() }
+        if (tanggalLahir != null && !isValidDate(tanggalLahir)) {
+            showError("Masukkan tanggal lahir yang valid dengan format YYYY-MM-DD.")
+            return
+        }
+
+        val request = HewanRequest(
+            nama = nama,
+            jenis = jenis,
+            harga = harga,
+            tanggalLahir = tanggalLahir,
+            status = state.status
         )
 
-        if (state.isLoading || state.isSaving) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
+        _uiState.update { it.copy(isSaving = true, errorMessage = null) }
 
-        state.errorMessage?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-
-        if (state.isReady) {
-            OutlinedTextField(
-                value = state.nama,
-                onValueChange = formViewModel::setNama,
-                label = { Text("Nama hewan") },
-                singleLine = true,
-                enabled = canEdit,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = state.jenis,
-                onValueChange = formViewModel::setJenis,
-                label = { Text("Jenis hewan") },
-                singleLine = true,
-                enabled = canEdit,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = state.harga,
-                onValueChange = formViewModel::setHarga,
-                label = { Text("Harga (Rp)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                enabled = canEdit,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = state.tanggalLahir,
-                onValueChange = formViewModel::setTanggalLahir,
-                label = { Text("Tanggal lahir (opsional)") },
-                placeholder = { Text("YYYY-MM-DD") },
-                singleLine = true,
-                enabled = canEdit,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text("Status")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("tersedia", "terjual").forEach { status ->
-                    FilterChip(
-                        selected = state.status == status,
-                        onClick = { formViewModel.setStatus(status) },
-                        label = { Text(status.replaceFirstChar { it.uppercaseChar() }) },
-                        enabled = canEdit
-                    )
-                }
+        launchRequest("Gagal menyimpan data hewan.") {
+            if (id == null) {
+                repository.create(request)
+            } else {
+                repository.update(id, request)
             }
 
-            Button(
-                onClick = formViewModel::save,
-                enabled = canEdit,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (state.isSaving) "Menyimpan…" else "Simpan")
+            _uiState.update { it.copy(isSaving = false, saveSucceeded = true) }
+        }
+    }
+
+    private fun isValidDate(value: String): Boolean {
+        if (!datePattern.matches(value)) return false
+
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
+            isLenient = false
+        }
+
+        return try {
+            formatter.parse(value) != null
+        } catch (_: ParseException) {
+            false
+        }
+    }
+
+    private fun launchRequest(fallbackMessage: String, request: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                request()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: ApiException) {
+                showError(error.message ?: fallbackMessage)
+            } catch (_: IOException) {
+                showError("Tidak bisa terhubung ke server.")
+            } catch (_: Exception) {
+                showError(fallbackMessage)
             }
-        } else if (!state.isLoading && state.errorMessage != null) {
-            TextButton(onClick = formViewModel::load) {
-                Text("Coba lagi")
+        }
+    }
+
+    private fun showError(message: String) {
+        _uiState.update {
+            it.copy(isLoading = false, isSaving = false, errorMessage = message)
+        }
+    }
+
+    companion object {
+        fun factory(repository: HewanRepository, id: Int?): ViewModelProvider.Factory {
+            return viewModelFactory {
+                initializer { HewanFormViewModel(repository, id) }
             }
         }
     }

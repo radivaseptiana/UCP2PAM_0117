@@ -46,7 +46,7 @@ class HewanRepository(private val hewanApi: HewanApi) {
             val requestHeader = raw().request.header("Authorization")
 
             if (activeToken != null && requestHeader == "Bearer $activeToken") {
-                TokenStore.clear()
+                TokenStore.clearIfCurrent(activeToken)
             }
         }
 

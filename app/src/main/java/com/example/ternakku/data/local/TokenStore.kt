@@ -15,4 +15,8 @@ object TokenStore {
     fun clear() {
         _token.value = null
     }
+
+    fun clearIfCurrent(token: String) {
+        _token.compareAndSet(token, null)
+    }
 }
