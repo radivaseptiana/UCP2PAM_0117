@@ -40,3 +40,35 @@ class AuthRepository(private val authApi: AuthApi) {
     }
 }
 
+internal class ApiException(
+    val statusCode: Int,
+    message: String
+) : Exception(message)
+
+internal fun <T : Any> Response<T>.requireBody(fallbackMessage: String): T {
+    val statusCode = code()
+
+    if (isSuccessful) {
+        return body() ?: throw ApiException(statusCode, "Respons server kosong.")
+    }
+
+    if (statusCode >= 500) {
+        throw ApiException(statusCode, "Server sedang mengalami gangguan.")
+    }
+
+    val error = runCatching {
+        JSONObject(errorBody()?.string().orEmpty())
+    }.getOrNull()
+
+    val message = error?.optString("message").orEmpty()
+    val validationMessage = error?.optJSONArray("errors")?.let { errors ->
+        (0 until errors.length()).mapNotNull { index ->
+            errors.optJSONObject(index)?.optString("msg")?.takeIf { it.isNotBlank() }
+        }.joinToString("\n")
+    }.orEmpty()
+
+    throw ApiException(
+        statusCode,
+        message.ifBlank { validationMessage.ifBlank { fallbackMessage } }
+    )
+}
