@@ -38,4 +38,18 @@ class HewanRepository(private val hewanApi: HewanApi) {
             .message
     }
 
-   
+    private fun <T : Any> Response<T>.requireHewanBody(
+        fallbackMessage: String
+    ): T {
+        if (code() == 401 || code() == 403) {
+            val activeToken = TokenStore.token.value
+            val requestHeader = raw().request.header("Authorization")
+
+            if (activeToken != null && requestHeader == "Bearer $activeToken") {
+                TokenStore.clear()
+            }
+        }
+
+        return requireBody(fallbackMessage)
+    }
+}
